@@ -9,6 +9,7 @@ private:
     ClockWork &clockWork;
     void reInit();
     void publishDiscoveryConfigs();
+    static void publishSymbolState();
     static void callback(char *receivedTopic, byte *payload,
                          unsigned int length);
     static bool processState(const JsonDocument &doc);
@@ -16,6 +17,7 @@ private:
     static void processScrollingText(const JsonDocument &doc);
     static bool processColor(const JsonDocument &doc);
     static bool processBrightness(const JsonDocument &doc);
+    static bool processSymbolPayload(const char *payload);
     static bool checkIfMqttUserIsEmpty();
 
 public:
