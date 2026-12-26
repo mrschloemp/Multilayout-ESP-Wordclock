@@ -230,6 +230,7 @@ enum BitmapSymbol : uint8_t {
     BELL,
     STOP,
     STBY,
+    BULB,
     MAX_BITMAP_SYMBOLS
 };
 
