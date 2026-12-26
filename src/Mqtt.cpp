@@ -249,8 +249,8 @@ static const LabeledValue BITMAP_SYMBOLS[] = {
     {"WLAN100", WLAN100}, {"Fire 1", FIRE_1}, {"Fire 2", FIRE_2},
     {"Fire 3", FIRE_3},   {"Fire 4", FIRE_4}, {"Fire 5", FIRE_5},
     {"Fire 6", FIRE_6},   {"Heart", HEART},   {"Smiley", SMILEY},
-    {"Note", NOTE},     {"Snow", SNOW},     {"Mail", MAIL},
-    {"Bell", BELL},     {"Stop", STOP},     {"Standby", STBY}, 
+    {"Note", NOTE},       {"Snow", SNOW},     {"Mail", MAIL},
+    {"Bell", BELL},       {"Stop", STOP},     {"Standby", STBY}, 
     {"Bulb", BULB}};
 
 // Return the label for a stored value, or fallback if the value is unknown.
@@ -563,12 +563,12 @@ bool Mqtt::processSymbolPayload(const char *payload) {
 //------------------------------------------------------------------------------
 
 void Mqtt::publishSymbolState() {
-    mqttClient.publish(
-        topic("symbol/state").c_str(),
-        labelForValue(BITMAP_SYMBOLS, LABELED_VALUE_COUNT(BITMAP_SYMBOLS),
-                      static_cast<uint8_t>(G.bitmapSymbol),
-                      BITMAP_SYMBOLS[0].label),
-        true);
+    mqttClient.publish(topic("symbol/state").c_str(),
+                       labelForValue(BITMAP_SYMBOLS,
+                                     LABELED_VALUE_COUNT(BITMAP_SYMBOLS),
+                                     static_cast<uint8_t>(G.bitmapSymbol),
+                                     BITMAP_SYMBOLS[0].label),
+                       true);
 }
 
 //------------------------------------------------------------------------------
