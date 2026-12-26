@@ -13,6 +13,8 @@
 #include <ArduinoJson.h>
 #include <PubSubClient.h>
 #include <WiFiClient.h>
+#include <stdlib.h>
+#include <strings.h>
 
 #ifdef ESP8266
 #include <ESP8266WiFi.h>
@@ -243,6 +245,13 @@ static const LabeledValue TRANSITION_COLORIZE[] = {
 static const LabeledValue TRANSITION_DURATION[] = {
     {"Short", 1}, {"Medium", 2}, {"Long", 3}};
 
+static const LabeledValue BITMAP_SYMBOLS[] = {
+    {"WLAN100", WLAN100}, {"Fire 1", FIRE_1}, {"Fire 2", FIRE_2},
+    {"Fire 3", FIRE_3},   {"Fire 4", FIRE_4}, {"Fire 5", FIRE_5},
+    {"Fire 6", FIRE_6},   {"Heart", HEART},   {"Smiley", SMILEY},
+    {"Note", NOTE},     {"Snow", SNOW},     {"Mail", MAIL},
+    {"Bell", BELL},     {"Stop", STOP},     {"Standby", STBY}};
+
 // Return the label for a stored value, or fallback if the value is unknown.
 static const char *labelForValue(const LabeledValue *table, size_t count,
                                  uint8_t value, const char *fallback) {
@@ -258,11 +267,51 @@ static const char *labelForValue(const LabeledValue *table, size_t count,
 static bool valueForLabel(const LabeledValue *table, size_t count,
                           const char *label, uint8_t &out) {
     for (size_t i = 0; i < count; i++) {
-        if (strcmp(table[i].label, label) == 0) {
+        if (strcasecmp(table[i].label, label) == 0) {
             out = table[i].value;
             return true;
         }
     }
+    return false;
+}
+
+// Parse a symbol name, alias, numeric index (0..14), or WebSocket code
+// (105000..105014) into a validated BitmapSymbol value.
+static bool parseBitmapSymbol(const char *payload, BitmapSymbol &out) {
+    if (!payload || payload[0] == '\0') {
+        return false;
+    }
+
+    uint8_t mappedValue = 0;
+    if (valueForLabel(BITMAP_SYMBOLS, LABELED_VALUE_COUNT(BITMAP_SYMBOLS),
+                      payload, mappedValue)) {
+        out = static_cast<BitmapSymbol>(mappedValue);
+        return true;
+    }
+
+    if (strcasecmp(payload, "WLAN") == 0) {
+        out = WLAN100;
+        return true;
+    }
+    if (strcasecmp(payload, "STBY") == 0) {
+        out = STBY;
+        return true;
+    }
+
+    char *end = nullptr;
+    long num = strtol(payload, &end, 10);
+    if (end != payload && *end == '\0') {
+        if (num >= static_cast<long>(COMMAND_SET_SYMBOL) * 1000L &&
+            num < static_cast<long>(COMMAND_SET_SYMBOL) * 1000L +
+                      MAX_BITMAP_SYMBOLS) {
+            num -= static_cast<long>(COMMAND_SET_SYMBOL) * 1000L;
+        }
+        if (num >= 0 && num < MAX_BITMAP_SYMBOLS) {
+            out = static_cast<BitmapSymbol>(num);
+            return true;
+        }
+    }
+
     return false;
 }
 
@@ -474,6 +523,57 @@ bool Mqtt::processBrightness(const JsonDocument &doc) {
 
 /* Description:
 
+This function processes plain symbol commands sent to <TOPIC>/symbol/set,
+updates G.bitmapSymbol and COMMAND_MODE_SYMBOL, persists the selection, and
+mirrors the state back to MQTT and the web UI.
+
+Input:
+
+const char *payload: Symbol label, alias, index (0..14), or WebSocket code.
+
+Output:
+
+true if a valid symbol was applied, false otherwise.
+*/
+
+bool Mqtt::processSymbolPayload(const char *payload) {
+    BitmapSymbol symbol = G.bitmapSymbol;
+    if (parseBitmapSymbol(payload, symbol)) {
+        G.bitmapSymbol = symbol;
+        G.prog = COMMAND_MODE_SYMBOL;
+        G.progInit = true;
+        parametersChanged = true;
+        webStateChanged = true;
+        eeprom::write();
+        broadcastToWeb("symbol", "value", static_cast<uint8_t>(G.bitmapSymbol));
+        publishSymbolState();
+        if (mqttInstance) {
+            mqttInstance->sendState();
+        }
+        return true;
+    }
+
+    logger.print("MQTT: Unknown symbol: ");
+    logger.println(payload ? payload : "");
+    publishSymbolState();
+    return false;
+}
+
+//------------------------------------------------------------------------------
+
+void Mqtt::publishSymbolState() {
+    mqttClient.publish(
+        topic("symbol/state").c_str(),
+        labelForValue(BITMAP_SYMBOLS, LABELED_VALUE_COUNT(BITMAP_SYMBOLS),
+                      static_cast<uint8_t>(G.bitmapSymbol),
+                      BITMAP_SYMBOLS[0].label),
+        true);
+}
+
+//------------------------------------------------------------------------------
+
+/* Description:
+
 This function checks if a character array representing an MQTT user is empty. An
 MQTT user is considered empty if it contains only null characters ('\0') up to
 the specified length.
@@ -562,6 +662,7 @@ void Mqtt::init() {
     mqttClient.subscribe(topic("scrolltext/set").c_str());
     mqttClient.subscribe(topic("effect_speed/set").c_str());
     mqttClient.subscribe(topic("auto_brightness/set").c_str());
+    mqttClient.subscribe(topic("symbol/set").c_str());
 
     // Transition settings
     mqttClient.subscribe(topic("transition_type/set").c_str());
@@ -767,6 +868,11 @@ void Mqtt::callback(char *receivedTopic, byte *payload, unsigned int length) {
         return;
     }
 
+    if (topicStr == topic("symbol/set")) {
+        processSymbolPayload(msg);
+        return;
+    }
+
     // MQTT switch commands are plain ON/OFF payloads, not JSON.
     if (topicStr == topic("auto_brightness/set")) {
         bool autoBrightnessChanged = false;
@@ -946,6 +1052,9 @@ void Mqtt::sendState() {
                            G.autoBrightEnabled ? "ON" : "OFF", true);
     }
 
+    // Symbol status
+    publishSymbolState();
+
     // Transition settings status (selects echo their labels)
     {
         mqttClient.publish(topic("transition_type/state").c_str(),
@@ -1080,6 +1189,11 @@ void Mqtt::publishDiscoveryConfigs() {
     doc["pl_off"] = "OFF";
     publishJsonStream(
         discoveryTopic("switch", discoveryNode + "_auto_brightness"), doc);
+
+    // Symbol selector.
+    publishSelect(doc, unique_id, discoveryNode, "symbol", "Symbol",
+                  "mdi:emoticon-outline", BITMAP_SYMBOLS,
+                  LABELED_VALUE_COUNT(BITMAP_SYMBOLS));
 
     // Transition settings.
     publishSelect(doc, unique_id, discoveryNode, "transition_type",
